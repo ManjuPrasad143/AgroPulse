@@ -31,6 +31,7 @@ const QUALITY_GRADES = ["A+", "A", "B+", "B", "C"];
 export default function NewListingPage() {
   const router = useRouter();
   const { toast } = useToast();
+  const utils = api.useUtils();
   const [formData, setFormData] = useState({
     cropName: "",
     category: "" as (typeof CROP_CATEGORIES)[number]["value"] | "",
@@ -45,7 +46,9 @@ export default function NewListingPage() {
   });
 
   const createMutation = api.crop.create.useMutation({
-    onSuccess: (data) => {
+    onSuccess: () => {
+      void utils.crop.getMyListings.invalidate({});
+      void utils.crop.getAll.invalidate();
       toast({
         title: "Listing Created!",
         description: "Your crop listing is now live.",
