@@ -141,8 +141,10 @@ export const cropRouter = createTRPCRouter({
               state: true,
               avgRating: true,
               image: true,
+              phone: true,
               farmerProfile: {
                 select: {
+                  phone: true,
                   district: { select: { name: true } },
                   state: { select: { name: true } },
                 },

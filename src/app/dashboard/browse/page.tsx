@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Search, Filter, MapPin, Star, Package, ArrowUpDown } from "lucide-react";
+import { Search, Filter, MapPin, Star, Package, ArrowUpDown, Phone } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -184,7 +184,11 @@ export default function BrowseCropsPage() {
       ) : (
         <>
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {listings.map((listing) => (
+            {listings.map((listing) => {
+              const farmerPhone =
+                listing.farmer.phone ?? listing.farmer.farmerProfile?.phone;
+
+              return (
                 <Card key={listing.id} className="h-full hover:border-primary hover:shadow-md transition-all">
                   <CardContent className="pt-6 space-y-4">
                     <Link href={`/dashboard/browse/${listing.id}`} className="block space-y-4">
@@ -244,12 +248,24 @@ export default function BrowseCropsPage() {
                       )}
                     </Link>
 
+                    {farmerPhone && (
+                      <a
+                        href={`tel:${farmerPhone}`}
+                        aria-label={`Call ${listing.farmer.name}`}
+                        className="flex items-center gap-2 text-sm text-primary hover:underline"
+                      >
+                        <Phone className="h-4 w-4" />
+                        <span>{farmerPhone}</span>
+                      </a>
+                    )}
+
                     <div className="text-xs text-muted-foreground">
                       {listing._count.bids} bid{listing._count.bids !== 1 ? "s" : ""} placed
                     </div>
                   </CardContent>
                 </Card>
-            ))}
+              );
+            })}
           </div>
 
          
