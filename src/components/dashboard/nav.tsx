@@ -33,6 +33,7 @@ import {
 import { cn, getInitials } from "~/lib/utils";
 import { NotificationDropdown } from "~/components/notifications/notification-dropdown";
 import { useTranslation, useLanguage } from "~/providers/language-provider";
+import { type UserRole } from "../../../generated/prisma";
 
 const farmerNavItems = [
   { href: "/dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
@@ -56,14 +57,19 @@ const buyerNavItems = [
   { href: "/analytics", labelKey: "Analytics", icon: BarChart3 },
 ];
 
-export function DashboardNav() {
+export function DashboardNav({ role }: { role: UserRole }) {
   const pathname = usePathname();
   const { data: session } = useSession();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { t } = useLanguage();
   const { locale, setLocale, locales, localeNames } = useLanguage();
 
-  const navItems = session?.user.role === "FARMER" ? farmerNavItems : buyerNavItems;
+  const navItems =
+    role === "FARMER"
+      ? farmerNavItems
+      : role === "BUYER"
+        ? buyerNavItems
+        : [];
 
   return (
     <>
@@ -76,7 +82,7 @@ export function DashboardNav() {
           <div>
             <h1 className="font-bold text-primary text-lg">AgroPulse</h1>
             <p className="text-xs text-muted-foreground capitalize">
-              {t("dashboard.portal", { role: session?.user.role?.toLowerCase() || "user" })}
+              {t("dashboard.portal", { role: role.toLowerCase() })}
             </p>
           </div>
         </div>

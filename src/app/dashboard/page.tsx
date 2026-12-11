@@ -10,6 +10,10 @@ export default async function DashboardPage() {
     redirect("/login");
   }
 
+  if (session.user.role === "ADMIN") {
+    redirect("/");
+  }
+
   return (
     <div className="animate-fade-in">
       {session.user.role === "FARMER" ? (
