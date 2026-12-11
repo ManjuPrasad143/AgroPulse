@@ -147,49 +147,70 @@ export const matchmakingRouter = createTRPCRouter({
     const pastCrops = [...new Set(buyer.bids.map((b) => b.listing.cropName))];
 
     // Find recommended listings
+    const recommendationFilters = [
+      ...(buyer.state ? [{ farmer: { state: buyer.state } }] : []),
+      ...(pastCategories.length > 0
+        ? [{ category: { in: pastCategories } }]
+        : []),
+      ...(pastCrops.length > 0
+        ? [{ cropName: { in: pastCrops } }]
+        : []),
+    ];
+
+    const recommendationInclude = {
+      farmer: {
+        select: {
+          id: true,
+          name: true,
+          city: true,
+          state: true,
+          avgRating: true,
+          image: true,
+        },
+      },
+      _count: {
+        select: { bids: true },
+      },
+    } as const;
+    const recommendationLimit = 20;
     const recommendations = await ctx.db.cropListing.findMany({
       where: {
         status: "ACTIVE",
-        OR: [
-          // Same location
-          { farmer: { state: buyer.state } },
-          // Same categories as past purchases
-          ...(pastCategories.length > 0
-            ? [{ category: { in: pastCategories } }]
-            : []),
-          // Same crops as past purchases
-          ...(pastCrops.length > 0
-            ? [{ cropName: { in: pastCrops } }]
-            : []),
-        ],
+        ...(recommendationFilters.length > 0 && {
+          OR: recommendationFilters,
+        }),
       },
-      include: {
-        farmer: {
-          select: {
-            id: true,
-            name: true,
-            city: true,
-            state: true,
-            avgRating: true,
-            image: true,
-          },
-        },
-        _count: {
-          select: { bids: true },
-        },
-      },
+      include: recommendationInclude,
       orderBy: [
         { farmer: { avgRating: "desc" } },
         { createdAt: "desc" },
       ],
-      take: 20,
+      take: recommendationLimit,
     });
 
+    const fallbackRecommendations =
+      recommendations.length < recommendationLimit
+        ? await ctx.db.cropListing.findMany({
+            where: {
+              status: "ACTIVE",
+              id: { notIn: recommendations.map((listing) => listing.id) },
+            },
+            include: recommendationInclude,
+            orderBy: [
+              { farmer: { avgRating: "desc" } },
+              { createdAt: "desc" },
+            ],
+            take: recommendationLimit - recommendations.length,
+          })
+        : [];
+
     // Add recommendation reasons
-    return recommendations.map((listing) => ({
+    return [...recommendations, ...fallbackRecommendations].map((listing) => ({
       ...listing,
       recommendationReasons: [
-        listing.farmer.state === buyer.state ? "Local seller" : null,
+        buyer.state && listing.farmer.state === buyer.state
+          ? "Local seller"
+          : null,
         pastCategories.includes(listing.category) ? "Similar to past purchases" : null,
         pastCrops.includes(listing.cropName) ? "Previously bought" : null,
         listing.farmer.avgRating >= 4 ? "Highly rated seller" : null,
