@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { signIn } from "next-auth/react";
 import { Leaf, Mail, Lock, Loader2, Shield } from "lucide-react";
 
@@ -15,7 +14,6 @@ import { useLanguage } from "~/providers/language-provider";
 import { LanguageSwitcher } from "~/components/language-switcher";
 
 export default function LoginPage() {
-  const router = useRouter();
   const { toast } = useToast();
   const { t } = useLanguage();
   const [isLoading, setIsLoading] = useState(false);
@@ -65,8 +63,7 @@ export default function LoginPage() {
           description: t("auth.loginSuccess"),
           variant: "success",
         });
-        router.push("/dashboard");
-        router.refresh();
+        window.location.assign("/dashboard");
       } else {
         toast({
           title: t("auth.loginFailed"),
