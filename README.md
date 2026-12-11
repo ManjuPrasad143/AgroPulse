@@ -7,8 +7,6 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-blue?style=flat&logo=postgresql)
 ![WebSocket](https://img.shields.io/badge/WebSocket-Real--Time-orange?style=flat&logo=socket.io)
 
-> **🏆 Hackathon Winner 2026** - Revolutionizing agriculture with AI, blockchain transparency, and real-time trading
-
 ## 🌟 What Makes AgroPulse Special?
 
 AgroPulse is not just another agricultural marketplace—it's a comprehensive platform that combines cutting-edge technology to solve real-world agricultural challenges. Built for hackathons with enterprise-grade features.
