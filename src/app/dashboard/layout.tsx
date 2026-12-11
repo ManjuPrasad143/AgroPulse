@@ -7,6 +7,7 @@ import { Toaster } from "~/components/ui/toaster";
 import { LanguageProvider } from "~/providers/language-provider";
 import { OfflineIndicator } from "~/components/offline-indicator";
 import { DraftManager } from "~/components/draft-manager";
+import { FarmerLiveLocationControl } from "~/components/dashboard/farmer-live-location-control";
 
 export default async function DashboardLayout({
   children,
@@ -28,6 +29,7 @@ export default async function DashboardLayout({
          
           <main className="lg:ml-64 pt-14 lg:pt-16 min-h-screen">
             <div className="p-4 lg:p-6">
+              {session.user.role === "FARMER" && <FarmerLiveLocationControl />}
               {children}
             </div>
           </main>

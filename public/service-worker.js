@@ -1,15 +1,13 @@
 // Service Worker for AgroPulse
 // Handles offline functionality, caching, and background sync
 
-const CACHE_NAME = "agropulse-v1";
+const CACHE_NAME = "agropulse-v2";
 const OFFLINE_URL = "/offline";
 
 // Files to cache on install
 const STATIC_ASSETS = [
-  "/",
   "/offline",
   "/manifest.json",
-  "/styles/globals.css",
 ];
 
 // Install event - cache static assets
@@ -55,56 +53,47 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // API requests - try network first, fallback to cache
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/trpc/")) {
+  // Never cache authenticated API responses or Next.js server-component payloads.
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/trpc/") ||
+    request.headers.get("RSC") === "1" ||
+    url.searchParams.has("_rsc")
+  ) {
+    event.respondWith(fetch(request));
+    return;
+  }
+
+  if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const cache = caches.open(CACHE_NAME);
-            cache.then((c) => c.put(request, response.clone()));
-          }
-          return response;
-        })
-        .catch(() => {
-          return caches
-            .match(request)
-            .then((cached) => cached || createOfflineResponse());
-        })
+      fetch(request).catch(async () => {
+        const offlinePage = await caches.match(OFFLINE_URL);
+        return offlinePage ?? createOfflineResponse();
+      }),
     );
     return;
   }
 
-  // Static assets - cache first, fallback to network
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) {
-        return cached;
-      }
+  if (
+    url.pathname.startsWith("/_next/static/") ||
+    STATIC_ASSETS.includes(url.pathname)
+  ) {
+    event.respondWith(
+      caches.match(request).then(async (cached) => {
+        if (cached) return cached;
 
-      return fetch(request)
-        .then((response) => {
-          if (!response || response.status !== 200 || response.type === "error") {
-            return response;
-          }
+        const response = await fetch(request);
+        if (response.ok) {
+          const cache = await caches.open(CACHE_NAME);
+          await cache.put(request, response.clone());
+        }
+        return response;
+      }),
+    );
+    return;
+  }
 
-          const responseToCache = response.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(request, responseToCache);
-          });
-
-          return response;
-        })
-        .catch(() => {
-          if (request.destination === "document") {
-            return caches.match(OFFLINE_URL) || createOfflineResponse();
-          }
-          return new Response("Offline - Resource not available", {
-            status: 503,
-          });
-        });
-    })
-  );
+  event.respondWith(fetch(request));
 });
 
 // Message event - handle background sync and client messages

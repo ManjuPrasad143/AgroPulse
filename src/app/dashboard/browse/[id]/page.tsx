@@ -47,6 +47,13 @@ export default function CropDetailPage({ params }: { params: Promise<{ id: strin
   const [bidMessage, setBidMessage] = useState("");
 
   const { data: listing, isLoading } = api.crop.getById.useQuery({ id });
+  const {
+    data: farmerLiveLocation,
+    error: farmerLiveLocationError,
+  } = api.location.getLiveLocationForListing.useQuery(
+    { listingId: id },
+    { refetchInterval: 30_000 },
+  );
   const { data: bids, refetch: refetchBids } = api.bid.getForListing.useQuery(
     { listingId: id },
     { refetchInterval: 5000 } 
@@ -298,6 +305,50 @@ export default function CropDetailPage({ params }: { params: Promise<{ id: strin
                     {listing.farmer.city}, {listing.farmer.state}
                   </span>
                 </div>
+                {farmerLiveLocation && (
+                  <div className="rounded-md border bg-muted/30 p-3">
+                    <p className="font-medium">
+                      {farmerLiveLocation.isLive
+                        ? "Farmer is sharing live location"
+                        : "Approximate farmer location"}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {[farmerLiveLocation.district, farmerLiveLocation.city, farmerLiveLocation.state]
+                        .filter(Boolean)
+                        .join(", ")}
+                    </p>
+                    {farmerLiveLocation.exactLocation ? (
+                      <a
+                        className="mt-2 inline-flex text-primary underline"
+                        href={`https://www.openstreetmap.org/?mlat=${farmerLiveLocation.exactLocation.latitude}&mlon=${farmerLiveLocation.exactLocation.longitude}#map=16/${farmerLiveLocation.exactLocation.latitude}/${farmerLiveLocation.exactLocation.longitude}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Open accepted-bid live location on map
+                      </a>
+                    ) : (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Exact GPS is available only after the farmer accepts your bid
+                        and while live sharing is on.
+                      </p>
+                    )}
+                    {farmerLiveLocationError && (
+                      <p className="mt-1 text-xs text-destructive" role="alert">
+                        Live location could not be refreshed: {farmerLiveLocationError.message}
+                      </p>
+                    )}
+                    {farmerLiveLocation.exactLocation && farmerLiveLocation.updatedAt && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Updated {farmerLiveLocation.updatedAt.toLocaleTimeString()}
+                      </p>
+                    )}
+                  </div>
+                )}
+                {farmerLiveLocationError && !farmerLiveLocation && (
+                  <p className="text-xs text-destructive" role="alert">
+                    Live location could not load: {farmerLiveLocationError.message}
+                  </p>
+                )}
                 {(listing.farmer.phone ?? listing.farmer.farmerProfile?.phone) && (
                   <div className="flex items-center gap-2">
                     <Phone className="h-4 w-4 text-muted-foreground" />

@@ -66,6 +66,10 @@ model User {
     pincode       String?
     latitude      Float?
     longitude     Float?
+    liveLocationEnabled   Boolean   @default(false)
+    liveLatitude           Float?
+    liveLongitude          Float?
+    liveLocationUpdatedAt  DateTime?
     
     trustScore    Float     @default(0)
     totalRatings  Int       @default(0)
