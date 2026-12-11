@@ -115,17 +115,17 @@
 }
 
 @theme {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif,
+  --font-sans: ui-sans-serif, system-ui, sans-serif,
     "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   
-  --font-devanagari: var(--font-noto-devanagari), "Noto Sans Devanagari", sans-serif;
-  --font-telugu: "Noto Sans Telugu", "Nirmala UI", sans-serif;
-  --font-tamil: var(--font-noto-tamil), "Noto Sans Tamil", sans-serif;
-  --font-kannada: var(--font-noto-kannada), "Noto Sans Kannada", sans-serif;
-  --font-malayalam: var(--font-noto-malayalam), "Noto Sans Malayalam", sans-serif;
-  --font-gujarati: var(--font-noto-gujarati), "Noto Sans Gujarati", sans-serif;
-  --font-gurmukhi: var(--font-noto-gurmukhi), "Noto Sans Gurmukhi", sans-serif;
-  --font-bengali: var(--font-noto-bengali), "Noto Sans Bengali", sans-serif;
+  --font-devanagari: "Noto Sans Devanagari", "Nirmala UI", sans-serif;
+  --font-telugu: "Noto Sans Telugu", "Gautami", sans-serif;
+  --font-tamil: "Noto Sans Tamil", "Latha", sans-serif;
+  --font-kannada: "Noto Sans Kannada", "Tunga", sans-serif;
+  --font-malayalam: "Noto Sans Malayalam", "Kartika", sans-serif;
+  --font-gujarati: "Noto Sans Gujarati", "Shruti", sans-serif;
+  --font-gurmukhi: "Noto Sans Gurmukhi", "Raavi", sans-serif;
+  --font-bengali: "Noto Sans Bengali", "Vrinda", sans-serif;
   
   --color-primary: hsl(var(--primary));
   --color-primary-foreground: hsl(var(--primary-foreground));
