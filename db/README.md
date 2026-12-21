@@ -20,6 +20,8 @@ The analytics warehouse is separate from the operational marketplace. Its snowfl
 - **Trigger:** `trg_price_spike_alert` inserts a `price_alerts` row when a new modal price is more than 1.25 times the previous 30-day average for the same crop and market.
 - **Stored function:** `fn_monthly_report(year, month, state)` returns crop averages, total arrivals, and the market with the highest average modal price for that period.
 - **Time-series analysis:** `analytics.movingAverage` aggregates daily modal prices and computes a trailing seven-day moving average with a window function.
+- **Farmer AI chat:** `FarmerAssistantExchange` stores each signed-in user's question, answer, language, and timestamp. Rows are scoped to that user and cascade-delete with the account; the assistant uses only that farmer's saved farm profile and active listings as private context.
+- **Neon AI Gateway:** `neon.ts` enables the branch-scoped gateway. After signing in with the Neon CLI, run `neon env pull --service ai-gateway` to add its credentials to the ignored local `.env`; the app discovers an enabled text model at runtime and prefers Gemini Flash when available. A local `GEMINI_API_KEY` remains a supported fallback.
 
 Warehouse tables are created by the raw SQL migration because Prisma does not model PostgreSQL partitions, triggers, materialized views, or stored functions. Run the normal location seed after applying migrations to populate warehouse state, district, and market dimensions.
 

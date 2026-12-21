@@ -13,6 +13,8 @@ export const env = createEnv({
         : z.string().optional(),
     DATABASE_URL: z.string().url(),
     GEMINI_API_KEY: z.string().optional(),
+    NEON_AI_GATEWAY_TOKEN: z.string().optional(),
+    NEON_AI_GATEWAY_BASE_URL: z.string().url().optional(),
     AGMARKET_API_URL: z.string().url().optional(),
     AGMARKET_API_KEY: z.string().optional(),
     NODE_ENV: z
@@ -37,6 +39,8 @@ export const env = createEnv({
     AUTH_SECRET: process.env.AUTH_SECRET,
     DATABASE_URL: process.env.DATABASE_URL,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    NEON_AI_GATEWAY_TOKEN: process.env.NEON_AI_GATEWAY_TOKEN,
+    NEON_AI_GATEWAY_BASE_URL: process.env.NEON_AI_GATEWAY_BASE_URL,
     AGMARKET_API_URL: process.env.AGMARKET_API_URL,
     AGMARKET_API_KEY: process.env.AGMARKET_API_KEY,
     NODE_ENV: process.env.NODE_ENV,

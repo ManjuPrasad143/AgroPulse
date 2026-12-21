@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
+import { locales } from "~/i18n";
 import {
   predictCropPrice,
   getAICropRecommendation,
@@ -16,7 +18,6 @@ import {
 } from "~/server/services/gemini";
 
 export const aiRouter = createTRPCRouter({
-  
   getPricePrediction: protectedProcedure
     .input(
       z.object({
@@ -25,13 +26,19 @@ export const aiRouter = createTRPCRouter({
         location: z.string().optional(),
         state: z.string().optional(),
         quality: z.string().optional(),
-      })
+      }),
     )
     .query(async ({ input }) => {
-     
       const basePrice = 100; // Base price per unit
-      const quantityMultiplier = input.quantity ? Math.max(0.8, Math.min(1.2, input.quantity / 1000)) : 1;
-      const qualityMultiplier = input.quality === "premium" ? 1.3 : input.quality === "standard" ? 1.0 : 0.8;
+      const quantityMultiplier = input.quantity
+        ? Math.max(0.8, Math.min(1.2, input.quantity / 1000))
+        : 1;
+      const qualityMultiplier =
+        input.quality === "premium"
+          ? 1.3
+          : input.quality === "standard"
+            ? 1.0
+            : 0.8;
 
       const predictedPrice = basePrice * quantityMultiplier * qualityMultiplier;
 
@@ -48,7 +55,6 @@ export const aiRouter = createTRPCRouter({
       };
     }),
 
- 
   predictPrice: protectedProcedure
     .input(
       z.object({
@@ -58,12 +64,11 @@ export const aiRouter = createTRPCRouter({
         quantity: z.number(),
         qualityGrade: z.string().optional(),
         currentMarketPrice: z.number().optional(),
-      })
+      }),
     )
     .mutation(async ({ ctx, input }) => {
       const prediction = await predictCropPrice(input);
 
-      
       await ctx.db.aIPrediction.create({
         data: {
           cropName: input.cropName,
@@ -90,62 +95,191 @@ export const aiRouter = createTRPCRouter({
         soilType: z.string().optional(),
         waterAvailability: z.string().optional(),
         farmSize: z.number().optional(),
-      })
+      }),
     )
     .mutation(async ({ input }) => {
       return await getAICropRecommendation(input);
     }),
 
- 
   chat: protectedProcedure
     .input(
       z.object({
-        message: z.string().min(1),
-      })
+        message: z.string().trim().min(1).max(2000),
+        locale: z.enum(locales).default("en"),
+      }),
     )
     .mutation(async ({ ctx, input }) => {
       const user = await ctx.db.user.findUnique({
         where: { id: ctx.session.user.id },
         select: {
-          name: true,
           role: true,
           state: true,
           city: true,
+          farmerProfile: {
+            select: {
+              farmSizeAcres: true,
+              primaryCrops: true,
+              state: { select: { name: true } },
+              district: { select: { name: true } },
+            },
+          },
         },
       });
 
-    
-      let crops: string[] = [];
-      if (user?.role === "FARMER") {
-        const listings = await ctx.db.cropListing.findMany({
-          where: { farmerId: ctx.session.user.id },
-          select: { cropName: true },
-          distinct: ["cropName"],
-          take: 5,
+      if (!user) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "User profile not found.",
         });
-        crops = listings.map((l) => l.cropName);
       }
 
-      const response = await chatWithAI(input.message, {
-        userRole: user?.role ?? "USER",
-        userName: user?.name ?? undefined,
-        location: user?.state ?? undefined,
+      const activeListings =
+        user.role === "FARMER"
+          ? await ctx.db.cropListing.findMany({
+              where: { farmerId: ctx.session.user.id, status: "ACTIVE" },
+              select: {
+                cropName: true,
+                quantity: true,
+                unit: true,
+                expectedPrice: true,
+              },
+              take: 8,
+              orderBy: { createdAt: "desc" },
+            })
+          : [];
+      const history = await ctx.db.farmerAssistantExchange.findMany({
+        where: { userId: ctx.session.user.id },
+        orderBy: { createdAt: "desc" },
+        take: 6,
+        select: { question: true, answer: true },
+      });
+      const profileLocation = [
+        user.farmerProfile?.district.name,
+        user.farmerProfile?.state.name ?? user.state,
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const location =
+        profileLocation.length > 0 ? profileLocation : (user.city ?? undefined);
+      const crops = [
+        ...new Set([
+          ...(user.farmerProfile?.primaryCrops ?? []),
+          ...activeListings.map((listing) => listing.cropName),
+        ]),
+      ];
+
+      const answer = await chatWithAI(input.message, {
+        userRole: user.role,
+        locale: input.locale,
+        location,
         crops,
+        farmSizeAcres: user.farmerProfile?.farmSizeAcres,
+        activeListings,
+        history: history.reverse(),
       });
 
-      return { response };
+      const exchange = await ctx.db.farmerAssistantExchange.create({
+        data: {
+          userId: ctx.session.user.id,
+          question: input.message,
+          answer,
+          locale: input.locale,
+        },
+        select: {
+          id: true,
+          question: true,
+          answer: true,
+          locale: true,
+          createdAt: true,
+        },
+      });
+
+      return { exchange };
     }),
 
-  
+  getFarmerAssistantContext: protectedProcedure.query(async ({ ctx }) => {
+    const user = await ctx.db.user.findUnique({
+      where: { id: ctx.session.user.id },
+      select: {
+        role: true,
+        state: true,
+        city: true,
+        farmerProfile: {
+          select: {
+            farmSizeAcres: true,
+            primaryCrops: true,
+            state: { select: { name: true } },
+            district: { select: { name: true } },
+          },
+        },
+      },
+    });
+
+    if (user?.role !== "FARMER") {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Farmer assistant context is only available to farmers.",
+      });
+    }
+
+    const listings = await ctx.db.cropListing.findMany({
+      where: { farmerId: ctx.session.user.id, status: "ACTIVE" },
+      select: {
+        cropName: true,
+        quantity: true,
+        unit: true,
+        expectedPrice: true,
+      },
+      take: 8,
+      orderBy: { createdAt: "desc" },
+    });
+    const crops = [
+      ...new Set([
+        ...(user.farmerProfile?.primaryCrops ?? []),
+        ...listings.map((listing) => listing.cropName),
+      ]),
+    ];
+
+    return {
+      location:
+        [
+          user.farmerProfile?.district.name,
+          user.farmerProfile?.state.name ?? user.state,
+        ]
+          .filter(Boolean)
+          .join(", ") || user.city,
+      farmSizeAcres: user.farmerProfile?.farmSizeAcres,
+      crops,
+      activeListings: listings,
+    };
+  }),
+
+  getChatHistory: protectedProcedure
+    .input(z.object({ limit: z.number().int().min(1).max(50).default(30) }))
+    .query(async ({ ctx, input }) => {
+      const exchanges = await ctx.db.farmerAssistantExchange.findMany({
+        where: { userId: ctx.session.user.id },
+        orderBy: { createdAt: "desc" },
+        take: input.limit,
+        select: {
+          id: true,
+          question: true,
+          answer: true,
+          locale: true,
+          createdAt: true,
+        },
+      });
+      return exchanges.reverse();
+    }),
+
   analyzeMarket: protectedProcedure
     .input(
       z.object({
         cropName: z.string(),
         state: z.string(),
-      })
+      }),
     )
     .query(async ({ ctx, input }) => {
-    
       const mandiPrices = await ctx.db.mandiPrice.findMany({
         where: {
           cropName: { contains: input.cropName, mode: "insensitive" },
@@ -177,7 +311,7 @@ export const aiRouter = createTRPCRouter({
       z.object({
         cropName: z.string(),
         state: z.string(),
-      })
+      }),
     )
     .query(async ({ ctx, input }) => {
       const prediction = await ctx.db.aIPrediction.findFirst({
@@ -232,9 +366,10 @@ export const aiRouter = createTRPCRouter({
           confidence: p.confidence,
           suggestion: p.sellTimeSuggestion,
         })),
-        tip: listings.length > 0
-          ? "Check AI price predictions to optimize your selling time!"
-          : "List your first crop to get AI-powered price predictions.",
+        tip:
+          listings.length > 0
+            ? "Check AI price predictions to optimize your selling time!"
+            : "List your first crop to get AI-powered price predictions.",
       };
     } else {
       // Buyer insights
@@ -258,7 +393,7 @@ export const aiRouter = createTRPCRouter({
     .input(
       z.object({
         listingId: z.string(),
-      })
+      }),
     )
     .query(async ({ ctx, input }) => {
       const listing = await ctx.db.cropListing.findUnique({
@@ -294,16 +429,19 @@ export const aiRouter = createTRPCRouter({
         recommendation = "Excellent offer! Consider accepting the highest bid.";
         urgency = "high";
       } else if (priceRatio >= 0.95) {
-        recommendation = "Good offers received. You can accept or wait for better.";
+        recommendation =
+          "Good offers received. You can accept or wait for better.";
         urgency = "medium";
       } else if (priceRatio >= 0.8) {
-        recommendation = "Bids are below expectation. Consider waiting or adjusting price.";
+        recommendation =
+          "Bids are below expectation. Consider waiting or adjusting price.";
         urgency = "low";
       } else if (bidCount === 0) {
         recommendation = "No bids yet. Consider adjusting price or waiting.";
         urgency = "low";
       } else {
-        recommendation = "Bids are significantly below expectation. Review your pricing.";
+        recommendation =
+          "Bids are significantly below expectation. Review your pricing.";
         urgency = "low";
       }
 
@@ -383,7 +521,7 @@ export const aiRouter = createTRPCRouter({
         symptoms: z.string().min(10, "Please describe symptoms in detail"),
         affectedPart: z.string().optional(),
         weatherConditions: z.string().optional(),
-      })
+      }),
     )
     .mutation(async ({ input }) => {
       return await detectCropDisease(input);
@@ -398,13 +536,12 @@ export const aiRouter = createTRPCRouter({
         currentCrops: z.array(z.string()).optional(),
         season: z.string(),
         weatherForecast: z.string().optional(),
-      })
+      }),
     )
     .mutation(async ({ input }) => {
       return await getWeatherBasedRecommendations(input);
     }),
 
- 
   comparePrices: protectedProcedure
     .input(
       z.object({
@@ -416,15 +553,14 @@ export const aiRouter = createTRPCRouter({
             mandiName: z.string(),
             state: z.string(),
             price: z.number(),
-          })
+          }),
         ),
-      })
+      }),
     )
     .mutation(async ({ input }) => {
       return await compareMarketPrices(input);
     }),
 
- 
   analyzeSoil: protectedProcedure
     .input(
       z.object({
@@ -435,7 +571,7 @@ export const aiRouter = createTRPCRouter({
         potassiumLevel: z.string().optional(),
         organicMatter: z.string().optional(),
         currentCrop: z.string().optional(),
-      })
+      }),
     )
     .mutation(async ({ input }) => {
       return await analyzeSoilHealth(input);
@@ -451,7 +587,7 @@ export const aiRouter = createTRPCRouter({
         cropTypes: z.array(z.string()),
         hasKCC: z.boolean().optional(),
         hasBankAccount: z.boolean().optional(),
-      })
+      }),
     )
     .mutation(async ({ input }) => {
       return await matchGovernmentSchemes(input);
@@ -468,7 +604,7 @@ export const aiRouter = createTRPCRouter({
         fertiliserUsed: z.array(z.string()).optional(),
         pestIssues: z.string().optional(),
         weatherConditions: z.string().optional(),
-      })
+      }),
     )
     .mutation(async ({ input }) => {
       return await predictHarvestQuality(input);
@@ -485,7 +621,7 @@ export const aiRouter = createTRPCRouter({
         marketPrice: z.number(),
         cropQuality: z.string(),
         urgencyToSell: z.enum(["high", "medium", "low"]),
-      })
+      }),
     )
     .mutation(async ({ input }) => {
       return await getNegotiationAdvice(input);
@@ -498,7 +634,7 @@ export const aiRouter = createTRPCRouter({
         cropName: z.string(),
         quantity: z.number(),
         state: z.string(),
-      })
+      }),
     )
     .mutation(async ({ ctx, input }) => {
       // Get live mandi prices from database

@@ -1,6 +1,8 @@
 import { env } from "~/env";
+import type { Locale } from "~/i18n";
 
-const GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+const GEMINI_API_URL =
+  "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
 
 interface GeminiResponse {
   candidates: {
@@ -12,9 +14,118 @@ interface GeminiResponse {
   }[];
 }
 
+interface NeonGatewayModel {
+  id: string;
+  enabled?: boolean;
+  architecture?: {
+    modality?: string;
+    output_modalities?: string[];
+  };
+}
+
+interface NeonGatewayModelsResponse {
+  data?: NeonGatewayModel[];
+}
+
+interface NeonGatewayChatResponse {
+  choices?: Array<{ message?: { content?: string } }>;
+}
+
+let neonGatewayModelCache:
+  | { baseUrl: string; model: string; expiresAt: number }
+  | undefined;
+
+async function getNeonGatewayModel(
+  baseUrl: string,
+  token: string,
+): Promise<string> {
+  if (
+    neonGatewayModelCache?.baseUrl === baseUrl &&
+    neonGatewayModelCache.expiresAt > Date.now()
+  ) {
+    return neonGatewayModelCache.model;
+  }
+
+  const response = await fetch(`${baseUrl}/v1/models`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new Error(
+      `Neon AI Gateway model discovery failed: ${response.status}`,
+    );
+  }
+
+  const catalog = (await response.json()) as NeonGatewayModelsResponse;
+  const enabledTextModels = (catalog.data ?? []).filter(
+    (model) =>
+      model.enabled &&
+      (model.architecture?.modality === "text->text" ||
+        model.architecture?.output_modalities?.includes("text")),
+  );
+  const selectedModel =
+    enabledTextModels.find((model) =>
+      /gemini.*flash|flash.*gemini/i.test(model.id),
+    ) ?? enabledTextModels[0];
+
+  if (!selectedModel) {
+    throw new Error(
+      "No text-generation models are enabled for this Neon AI Gateway. Check the project's AI Gateway access and credits.",
+    );
+  }
+
+  neonGatewayModelCache = {
+    baseUrl,
+    model: selectedModel.id,
+    expiresAt: Date.now() + 10 * 60 * 1000,
+  };
+  return selectedModel.id;
+}
+
+async function generateWithNeonGateway(prompt: string): Promise<string> {
+  const token = env.NEON_AI_GATEWAY_TOKEN;
+  const configuredBaseUrl = env.NEON_AI_GATEWAY_BASE_URL;
+  if (!token || !configuredBaseUrl) {
+    throw new Error(
+      "Neon AI Gateway credentials are incomplete. Run `neon env pull --service ai-gateway` after signing in to Neon.",
+    );
+  }
+
+  const baseUrl = configuredBaseUrl.replace(/\/+$/, "");
+  const model = await getNeonGatewayModel(baseUrl, token);
+  const response = await fetch(`${baseUrl}/v1/chat/completions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      messages: [{ role: "user", content: prompt }],
+      temperature: 0.4,
+      max_tokens: 1200,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Neon AI Gateway request failed: ${response.status}`);
+  }
+
+  const data = (await response.json()) as NeonGatewayChatResponse;
+  const text = data.choices?.[0]?.message?.content;
+  if (!text?.trim()) {
+    throw new Error("Neon AI Gateway returned an empty response.");
+  }
+  return text.trim();
+}
+
 export async function generateWithGemini(prompt: string): Promise<string> {
+  if (env.NEON_AI_GATEWAY_TOKEN || env.NEON_AI_GATEWAY_BASE_URL) {
+    return generateWithNeonGateway(prompt);
+  }
   if (!env.GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY is not configured");
+    throw new Error(
+      "No AI provider is configured. Sign in to Neon and run `neon env pull --service ai-gateway`, or configure GEMINI_API_KEY locally.",
+    );
   }
 
   const response = await fetch(`${GEMINI_API_URL}?key=${env.GEMINI_API_KEY}`, {
@@ -46,7 +157,6 @@ export async function generateWithGemini(prompt: string): Promise<string> {
   const data = (await response.json()) as GeminiResponse;
   return data.candidates[0]?.content.parts[0]?.text ?? "";
 }
-
 
 export async function predictCropPrice(params: {
   cropName: string;
@@ -91,7 +201,7 @@ Consider these factors:
 
   try {
     const response = await generateWithGemini(prompt);
-   
+
     const cleanedResponse = response.replace(/```json\n?|\n?```/g, "").trim();
     const parsed = JSON.parse(cleanedResponse) as {
       predictedPrice: number;
@@ -107,13 +217,13 @@ Consider these factors:
     return {
       predictedPrice: params.currentMarketPrice ?? 2000,
       confidence: 0.5,
-      recommendation: "Unable to generate AI prediction. Please check market prices manually.",
+      recommendation:
+        "Unable to generate AI prediction. Please check market prices manually.",
       factors: ["Market data unavailable"],
       sellTimeSuggestion: "Check local mandi prices for best timing",
     };
   }
 }
-
 
 export async function getAICropRecommendation(params: {
   state: string;
@@ -150,18 +260,37 @@ Provide a JSON response (respond ONLY with valid JSON, no markdown):
     const response = await generateWithGemini(prompt);
     const cleanedResponse = response.replace(/```json\n?|\n?```/g, "").trim();
     return JSON.parse(cleanedResponse) as {
-      recommendedCrops: { name: string; reason: string; expectedReturn: string }[];
+      recommendedCrops: {
+        name: string;
+        reason: string;
+        expectedReturn: string;
+      }[];
       tips: string[];
     };
   } catch (error) {
     console.error("AI Crop Recommendation Error:", error);
     return {
       recommendedCrops: [
-        { name: "Wheat", reason: "Suitable for most regions", expectedReturn: "₹40,000-50,000/acre" },
-        { name: "Rice", reason: "Good water availability", expectedReturn: "₹35,000-45,000/acre" },
-        { name: "Pulses", reason: "Nitrogen fixing, good rotation crop", expectedReturn: "₹30,000-40,000/acre" },
+        {
+          name: "Wheat",
+          reason: "Suitable for most regions",
+          expectedReturn: "₹40,000-50,000/acre",
+        },
+        {
+          name: "Rice",
+          reason: "Good water availability",
+          expectedReturn: "₹35,000-45,000/acre",
+        },
+        {
+          name: "Pulses",
+          reason: "Nitrogen fixing, good rotation crop",
+          expectedReturn: "₹30,000-40,000/acre",
+        },
       ],
-      tips: ["Consult local agricultural officer for soil testing", "Check weather forecasts before sowing"],
+      tips: [
+        "Consult local agricultural officer for soil testing",
+        "Check weather forecasts before sowing",
+      ],
     };
   }
 }
@@ -171,35 +300,69 @@ export async function chatWithAI(
   message: string,
   context: {
     userRole: string;
-    userName?: string;
+    locale: Locale;
     crops?: string[];
     location?: string;
-  }
+    farmSizeAcres?: number | null;
+    activeListings?: Array<{
+      cropName: string;
+      quantity: number;
+      unit: string;
+      expectedPrice: number;
+    }>;
+    history?: Array<{ question: string; answer: string }>;
+  },
 ): Promise<string> {
-  const prompt = `You are AgroPulse AI, a helpful agricultural assistant for Indian farmers and buyers. You speak in a friendly, supportive manner and provide practical advice.
+  const languageNames: Record<Locale, string> = {
+    en: "English",
+    hi: "Hindi",
+    mr: "Marathi",
+    gu: "Gujarati",
+    pa: "Punjabi",
+    ta: "Tamil",
+    te: "Telugu",
+    kn: "Kannada",
+    bn: "Bengali",
+    ml: "Malayalam",
+  };
+  const projectContext = `AgroPulse is an agricultural marketplace for Indian farmers and buyers. Farmers can manage crop listings, receive bids, complete sales, view mandi prices and historical market analytics, and use AI tools for crop symptom guidance, soil, weather, crop pricing, negotiation, and government-scheme information. It uses a PostgreSQL warehouse for market trends. Do not claim that generated historical warehouse prices are live market prices.`;
+  const farmerContext = {
+    role: context.userRole,
+    location: context.location ?? "Not provided",
+    farmSizeAcres: context.farmSizeAcres ?? "Not provided",
+    crops: context.crops ?? [],
+    activeListings: context.activeListings ?? [],
+  };
+  const recentConversation = context.history?.length
+    ? context.history
+        .map(
+          (exchange) =>
+            `Farmer: ${exchange.question}\nAgroPulse assistant: ${exchange.answer}`,
+        )
+        .join("\n\n")
+    : "No earlier messages.";
 
-User Context:
-- Role: ${context.userRole}
-- Name: ${context.userName ?? "User"}
-- Location: ${context.location ?? "India"}
-- Crops of interest: ${context.crops?.join(", ") ?? "General farming"}
+  const prompt = `You are AgroPulse Farmer Assistant, a practical, respectful farming guide for India.
 
-User Message: "${message}"
+Project knowledge:
+${projectContext}
 
-Respond helpfully in 2-3 paragraphs. If the user writes in Hindi (Hinglish), respond in the same style. Focus on:
-1. Practical farming/trading advice
-2. Market insights for India
-3. Sustainable farming practices
-4. Government schemes and subsidies if relevant
+The following is private context belonging only to the signed-in farmer. Use it only to personalize this farmer's answer. Never reveal or infer another user's private data:
+${JSON.stringify(farmerContext)}
 
-Keep the response concise and actionable.`;
+Recent conversation:
+${recentConversation}
 
-  try {
-    return await generateWithGemini(prompt);
-  } catch (error) {
-    console.error("AI Chat Error:", error);
-    return "I apologize, but I'm having trouble connecting right now. Please try again in a moment, or contact our support team for assistance.";
+Farmer's latest question:
+${message}
+
+Answer in ${languageNames[context.locale]}. Use that language's normal script and simple wording. Be warm, concise, and practical. For crop symptoms, explain likely possibilities rather than claiming certainty, ask for missing details where useful, and recommend a local agricultural officer/KVK for severe or worsening damage. Do not prescribe unsafe pesticide use; advise following product labels and local expert guidance. Separate AgroPulse project features from verified live data, and do not invent prices, weather, or scheme eligibility.`;
+
+  const response = await generateWithGemini(prompt);
+  if (!response.trim()) {
+    throw new Error("The AI assistant returned an empty response.");
   }
+  return response.trim();
 }
 
 // AI Market Analysis
@@ -296,7 +459,10 @@ Provide a JSON response (respond ONLY with valid JSON, no markdown):
     return {
       possibleDiseases: [],
       treatmentSuggestions: ["Please consult a local agricultural expert"],
-      preventiveMeasures: ["Maintain proper spacing between plants", "Ensure good drainage"],
+      preventiveMeasures: [
+        "Maintain proper spacing between plants",
+        "Ensure good drainage",
+      ],
       urgency: "medium",
       consultExpert: true,
     };
@@ -311,7 +477,11 @@ export async function getWeatherBasedRecommendations(params: {
   season: string;
   weatherForecast?: string;
 }): Promise<{
-  alerts: Array<{ type: string; message: string; severity: "info" | "warning" | "critical" }>;
+  alerts: Array<{
+    type: string;
+    message: string;
+    severity: "info" | "warning" | "critical";
+  }>;
   recommendations: string[];
   irrigationAdvice: string;
   harvestingAdvice: string;
@@ -343,7 +513,10 @@ Provide a JSON response (respond ONLY with valid JSON, no markdown):
     console.error("AI Weather Recommendations Error:", error);
     return {
       alerts: [],
-      recommendations: ["Monitor weather forecasts regularly", "Maintain proper drainage"],
+      recommendations: [
+        "Monitor weather forecasts regularly",
+        "Maintain proper drainage",
+      ],
       irrigationAdvice: "Irrigate based on soil moisture levels",
       harvestingAdvice: "Harvest during dry weather conditions",
       pestRisk: "medium",
@@ -401,10 +574,19 @@ Provide a JSON response (respond ONLY with valid JSON, no markdown):
     console.error("AI Price Comparison Error:", error);
     const best = params.prices.reduce((a, b) => (a.price > b.price ? a : b));
     return {
-      bestMarket: { name: best.mandiName, state: best.state, price: best.price, reason: "Highest current price" },
+      bestMarket: {
+        name: best.mandiName,
+        state: best.state,
+        price: best.price,
+        reason: "Highest current price",
+      },
       priceAnalysis: "Price comparison based on current market rates.",
-      transportCostEstimate: "Consider local transport costs when making decisions.",
-      netProfitComparison: params.prices.map((p) => ({ market: p.mandiName, estimatedProfit: p.price * params.quantity })),
+      transportCostEstimate:
+        "Consider local transport costs when making decisions.",
+      netProfitComparison: params.prices.map((p) => ({
+        market: p.mandiName,
+        estimatedProfit: p.price * params.quantity,
+      })),
       recommendation: `Consider selling at ${best.mandiName} for the best price.`,
     };
   }
@@ -423,7 +605,11 @@ export async function analyzeSoilHealth(params: {
   healthScore: number;
   analysis: string;
   deficiencies: string[];
-  fertiliserRecommendations: Array<{ name: string; quantity: string; timing: string }>;
+  fertiliserRecommendations: Array<{
+    name: string;
+    quantity: string;
+    timing: string;
+  }>;
   improvementTips: string[];
   suitableCrops: string[];
 }> {
@@ -457,10 +643,14 @@ Provide a JSON response (respond ONLY with valid JSON, no markdown):
     console.error("AI Soil Analysis Error:", error);
     return {
       healthScore: 60,
-      analysis: "Unable to complete detailed analysis. Please consult a soil testing lab.",
+      analysis:
+        "Unable to complete detailed analysis. Please consult a soil testing lab.",
       deficiencies: [],
       fertiliserRecommendations: [],
-      improvementTips: ["Get soil tested at a certified lab", "Add organic matter regularly"],
+      improvementTips: [
+        "Get soil tested at a certified lab",
+        "Add organic matter regularly",
+      ],
       suitableCrops: ["Consult local agricultural expert"],
     };
   }
@@ -529,7 +719,9 @@ Provide a JSON response (respond ONLY with valid JSON, no markdown):
         },
       ],
       totalPotentialBenefit: "Varies based on eligibility",
-      recommendations: ["Visit your local agriculture office for complete scheme details"],
+      recommendations: [
+        "Visit your local agriculture office for complete scheme details",
+      ],
     };
   }
 }
@@ -582,7 +774,10 @@ Provide a JSON response (respond ONLY with valid JSON, no markdown):
       predictedQuality: "standard",
       qualityScore: 70,
       expectedYield: "Average for the region",
-      improvementSuggestions: ["Monitor crop regularly", "Ensure proper irrigation"],
+      improvementSuggestions: [
+        "Monitor crop regularly",
+        "Ensure proper irrigation",
+      ],
       optimalHarvestWindow: "Harvest at crop maturity",
       storageRecommendations: "Store in cool, dry conditions",
     };
@@ -636,7 +831,10 @@ Provide a JSON response (respond ONLY with valid JSON, no markdown):
     const midPoint = (params.yourAskingPrice + params.buyerOffer) / 2;
     return {
       recommendedCounterOffer: Math.round(midPoint),
-      negotiationTips: ["Stay firm on quality premium", "Mention other interested buyers"],
+      negotiationTips: [
+        "Stay firm on quality premium",
+        "Mention other interested buyers",
+      ],
       strongPoints: ["Quality of produce", "Market demand"],
       marketContext: `Current market rate is ₹${params.marketPrice}/quintal`,
       walkAwayPrice: Math.round(params.marketPrice * 0.95),
@@ -644,4 +842,3 @@ Provide a JSON response (respond ONLY with valid JSON, no markdown):
     };
   }
 }
-
